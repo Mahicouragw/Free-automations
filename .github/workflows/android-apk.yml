@@ -1,6 +1,9 @@
 name: Build ReplyFlow Android APK
 
 on:
+  push:
+    branches:
+      - arena/31874224-free-automations
   workflow_dispatch:
     inputs:
       api_base_url:
