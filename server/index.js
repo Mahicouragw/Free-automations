@@ -4,6 +4,7 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getInstagramAccounts, getInstagramMedia, instagramConfig } from './instagram.js';
 
 const app = express();
 const port = Number(process.env.PORT || 3001);
@@ -20,33 +21,55 @@ const demoReels = [
   { id: 'reel-04', caption: 'Your Sunday reset checklist, saved in one place 📝', views: '9.4k', comments: 37, thumbnail: 'https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=600&q=85', date: '2 weeks ago' }
 ];
 
-let demoMode = process.env.DEMO_MODE !== 'false';
-const demo = () => demoMode;
+// Live comment sending is intentionally fail-closed until durable rule storage,
+// webhook deduplication, and Meta delivery policy checks are implemented.
+const LIVE_AUTOMATION_AVAILABLE = false;
+let demoMode = true;
+const demo = () => !LIVE_AUTOMATION_AVAILABLE || demoMode;
 const logEvent = (entry) => { logs.unshift({ id: crypto.randomUUID(), time: new Date().toISOString(), ...entry }); logs = logs.slice(0, 200); };
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, demo: demo(), connected: Boolean(process.env.META_ACCESS_TOKEN && process.env.IG_ACCOUNT_ID) }));
+app.get('/api/health', (_req, res) => {
+  const config = instagramConfig();
+  res.json({ ok: true, demo: demo(), connected: Boolean(config.token), integration: 'instagram-unified-login' });
+});
+app.get('/api/instagram/account', async (_req, res) => {
+  if (!instagramConfig().token) return res.json({ connected: false, demo: demo(), accounts: [] });
+  try {
+    const accounts = await getInstagramAccounts();
+    res.json({ connected: true, demo: demo(), accounts });
+  } catch (error) {
+    res.status(error.status || 502).json({ connected: false, error: error.message, code: error.code || 'INSTAGRAM_API_ERROR' });
+  }
+});
 app.post('/api/mode', (req, res) => {
   if (typeof req.body?.demo !== 'boolean') return res.status(400).json({ error: 'Provide a boolean demo value.' });
-  demoMode = req.body.demo;
-  res.json({ demo: demoMode });
+  if (!req.body.demo) return res.status(409).json({ demo: true, error: 'Live automation is not enabled yet. Account and Reel reads are safe to test; comment delivery is still being built.' });
+  demoMode = true;
+  res.json({ demo: true });
 });
-app.get('/api/auth/instagram', (_req, res) => {
-  if (demo()) return res.json({ demo: true, connected: false, message: 'Demo mode is on. Configure Meta credentials to enable OAuth.' });
-  const appId = process.env.META_APP_ID;
-  const redirectUri = process.env.META_REDIRECT_URI;
-  if (!appId || !redirectUri) return res.status(503).json({ error: 'Set META_APP_ID and META_REDIRECT_URI on the server first.' });
-  const scope = 'instagram_basic,instagram_manage_comments,instagram_manage_messages,pages_show_list,pages_read_engagement';
-  const state = crypto.randomBytes(24).toString('hex');
-  res.cookie?.('oauth_state', state, { httpOnly: true, sameSite: 'lax', secure: true });
-  res.json({ url: `https://www.facebook.com/v21.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&scope=${encodeURIComponent(scope)}&response_type=code` });
+app.get('/api/auth/instagram', async (_req, res) => {
+  if (demo()) return res.status(409).json({ error: 'Demo mode is on. Turn it off after the server token is configured.' });
+  try {
+    const accounts = await getInstagramAccounts();
+    res.json({ connected: true, accounts });
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error.message, code: error.code || 'INSTAGRAM_API_ERROR' });
+  }
 });
-app.get('/api/auth/instagram/callback', async (req, res) => {
-  if (req.query.error) return res.status(400).send('Instagram authorization was cancelled. You can close this window.');
-  if (!req.query.code) return res.status(400).send('Missing authorization code.');
-  // Exchange the OAuth code on the server only. Persist tokens encrypted in production.
-  res.status(501).send('OAuth callback is scaffolded. Add a token exchange and encrypted token store before live use.');
+app.get('/api/reels', async (req, res) => {
+  if (demo() && !instagramConfig().token) return res.json({ reels: demoReels, demo: true });
+  try {
+    const config = instagramConfig();
+    const accounts = await getInstagramAccounts(config);
+    const requested = req.query.accountId;
+    const account = requested ? accounts.find((item) => item.id === requested) : accounts[0];
+    if (!account) return res.status(403).json({ error: 'That Instagram account is not assigned to this app token.' });
+    const reels = await getInstagramMedia(account.id, config);
+    res.json({ reels, demo: false, account: { id: account.id, username: account.username } });
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error.message, code: error.code || 'INSTAGRAM_API_ERROR' });
+  }
 });
-app.get('/api/reels', (_req, res) => res.json({ reels: demoReels, demo: demo() }));
 app.get('/api/automations', (_req, res) => res.json({ automations }));
 app.post('/api/automations', (req, res) => {
   const rule = req.body;
