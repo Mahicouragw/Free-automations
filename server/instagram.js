@@ -1,9 +1,12 @@
+import crypto from 'node:crypto';
+
 const DEFAULT_API_VERSION = 'v27.0';
 
-export function instagramConfig(env = process.env) {
+export function instagramConfig(env = process.env, session = null) {
   return {
-    token: env.META_ACCESS_TOKEN || env.IG_ACCESS_TOKEN || '',
-    accountId: env.IG_ACCOUNT_ID || '',
+    token: session?.token || env.META_ACCESS_TOKEN || env.IG_ACCESS_TOKEN || '',
+    accountId: session?.accountId || env.IG_ACCOUNT_ID || '',
+    username: session?.username || '',
     appSecret: env.META_APP_SECRET || '',
     apiVersion: env.META_GRAPH_API_VERSION || DEFAULT_API_VERSION,
     demo: env.DEMO_MODE !== 'false'
@@ -24,6 +27,9 @@ async function graphRequest(path, { method = 'GET', query = {}, body, config = i
   const url = new URL(`https://graph.facebook.com/${config.apiVersion}/${path.replace(/^\//, '')}`);
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+  }
+  if (config.appSecret) {
+    url.searchParams.set('appsecret_proof', crypto.createHmac('sha256', config.appSecret).update(config.token).digest('hex'));
   }
   const response = await fetch(url, {
     method,

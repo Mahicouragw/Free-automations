@@ -5,6 +5,13 @@ import { once } from 'node:events';
 
 process.env.VERCEL = '1';
 process.env.DEMO_MODE = 'true';
+delete process.env.META_APP_ID;
+delete process.env.META_APP_SECRET;
+delete process.env.META_INSTAGRAM_CONFIG_ID;
+delete process.env.INSTAGRAM_CONFIG_ID;
+delete process.env.META_OAUTH_REDIRECT_URI;
+delete process.env.META_ACCESS_TOKEN;
+delete process.env.IG_ACCESS_TOKEN;
 const { default: handler } = await import('../api/[...all].js');
 
 let server;
@@ -23,5 +30,11 @@ test.after(async () => {
 test('Vercel catch-all handler normalizes a stripped route to the Express /api route', async () => {
   const response = await fetch(`${base}/session`);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { required: false, authenticated: true, demo: true });
+  assert.deepEqual(await response.json(), { required: false, authenticated: true, connected: false, account: null, demo: true });
+});
+
+test('Vercel catch-all routes OAuth login endpoints instead of treating them as missing paths', async () => {
+  const response = await fetch(`${base}/session/login`, { method: 'POST' });
+  assert.equal(response.status, 410);
+  assert.match((await response.json()).error, /Connect Instagram/);
 });

@@ -5,6 +5,10 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getInstagramAccounts, getInstagramMedia, instagramConfig } from './instagram.js';
+import {
+  clearOAuthStateCookie, clearSessionCookie, readOAuthState,
+  readSession, setOAuthStateCookie, setSessionCookie
+} from './session.js';
 
 const app = express();
 const port = Number(process.env.PORT || 3001);
@@ -22,64 +26,109 @@ app.use(cors({
 app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
 app.disable('x-powered-by');
 
-const SESSION_COOKIE = 'replyflow_session';
-const SESSION_TTL_SECONDS = 12 * 60 * 60;
-const loginAttempts = new Map();
+const sessionSecret = () => process.env.REPLYFLOW_SESSION_SECRET || '';
+const metaOAuthConfig = () => ({
+  appId: process.env.META_APP_ID || '',
+  appSecret: process.env.META_APP_SECRET || '',
+  configId: process.env.META_INSTAGRAM_CONFIG_ID || process.env.INSTAGRAM_CONFIG_ID || '',
+  redirectUri: process.env.META_OAUTH_REDIRECT_URI || '',
+  apiVersion: process.env.META_GRAPH_API_VERSION || 'v27.0'
+});
+const hasAnyOAuthSetting = () => {
+  const cfg = metaOAuthConfig();
+  return Boolean(cfg.appId || cfg.appSecret || cfg.configId || cfg.redirectUri);
+};
+const oauthReady = () => {
+  const cfg = metaOAuthConfig();
+  if (!cfg.appId || !cfg.appSecret || !cfg.configId || !cfg.redirectUri || !sessionSecret()) return false;
+  try { return new URL(cfg.redirectUri).protocol === 'https:'; } catch { return false; }
+};
+const authRequired = () => Boolean(process.env.META_ACCESS_TOKEN || process.env.IG_ACCESS_TOKEN || hasAnyOAuthSetting());
+const requestSession = (req) => readSession(req, sessionSecret());
+const requestInstagramConfig = (req) => instagramConfig(process.env, requestSession(req));
 const timingSafeTextEqual = (left, right) => {
   const a = Buffer.from(String(left)); const b = Buffer.from(String(right));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
-const sessionSignature = (payload, secret) => crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-const cookieValue = (req, name) => {
-  const cookies = (req.headers.cookie || '').split(';');
-  const pair = cookies.map((item) => item.trim()).find((item) => item.startsWith(`${name}=`));
-  return pair ? decodeURIComponent(pair.slice(name.length + 1)) : '';
-};
-const isSessionValid = (req) => {
-  const secret = process.env.REPLYFLOW_SESSION_SECRET;
-  if (!secret) return false;
-  const [issuedText, nonce, signature, extra] = cookieValue(req, SESSION_COOKIE).split('.');
-  if (!issuedText || !nonce || !signature || extra !== undefined) return false;
-  const issued = Number(issuedText);
-  const now = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(issued) || issued > now + 60 || now - issued > SESSION_TTL_SECONDS) return false;
-  return timingSafeTextEqual(signature, sessionSignature(`${issuedText}.${nonce}`, secret));
-};
-const liveCredentialsConfigured = () => Boolean(process.env.META_ACCESS_TOKEN || process.env.IG_ACCESS_TOKEN);
-app.get('/api/session', (req, res) => res.json({
-  required: liveCredentialsConfigured(),
-  authenticated: !liveCredentialsConfigured() || isSessionValid(req),
-  demo: demo()
-}));
-app.post('/api/session/login', (req, res) => {
-  const adminPassword = process.env.REPLYFLOW_ADMIN_PASSWORD;
-  const sessionSecret = process.env.REPLYFLOW_SESSION_SECRET;
-  if (!liveCredentialsConfigured()) return res.status(409).json({ error: 'Add the server token before signing in.' });
-  if (!adminPassword || !sessionSecret) return res.status(503).json({ error: 'The server owner must configure REPLYFLOW_ADMIN_PASSWORD and REPLYFLOW_SESSION_SECRET before connecting Instagram.' });
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const attempt = loginAttempts.get(ip) || { count: 0, until: Date.now() + 60_000 };
-  if (attempt.until <= Date.now()) { attempt.count = 0; attempt.until = Date.now() + 60_000; }
-  if (attempt.count >= 8) return res.status(429).json({ error: 'Too many sign-in attempts. Wait one minute and try again.' });
-  attempt.count += 1; loginAttempts.set(ip, attempt);
-  if (!timingSafeTextEqual(req.body?.password || '', adminPassword)) return res.status(401).json({ error: 'That server password did not match.' });
-  loginAttempts.delete(ip);
-  const issued = String(Math.floor(Date.now() / 1000));
-  const nonce = crypto.randomBytes(18).toString('base64url');
-  const payload = `${issued}.${nonce}`;
-  const signature = sessionSignature(payload, sessionSecret);
-  const secure = req.secure || req.get('x-forwarded-proto') === 'https';
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; HttpOnly; SameSite=${secure ? 'None' : 'Lax'}; Path=/api; Max-Age=${SESSION_TTL_SECONDS}${secure ? '; Secure' : ''}`);
-  res.json({ authenticated: true });
+const authErrorRedirect = (res, code) => res.redirect(302, `/?instagram_auth=${encodeURIComponent(code)}`);
+
+app.get('/api/session', (req, res) => {
+  const session = requestSession(req);
+  res.json({
+    required: authRequired(),
+    authenticated: !authRequired() || Boolean(session),
+    connected: Boolean(session),
+    account: session ? { id: session.accountId, username: session.username } : null,
+    demo: demo()
+  });
 });
-app.post('/api/session/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api; Max-Age=0; Secure`);
+app.post('/api/session/login', (_req, res) => res.status(410).json({ error: 'Separate ReplyFlow password sign-in is disabled. Use Connect Instagram.' }));
+app.post('/api/session/logout', (req, res) => {
+  clearSessionCookie(res, req);
   res.json({ authenticated: false });
 });
+app.get('/api/auth/instagram', (req, res) => {
+  if (!oauthReady()) return authErrorRedirect(res, 'setup_required');
+  const cfg = metaOAuthConfig();
+  const state = crypto.randomBytes(32).toString('base64url');
+  setOAuthStateCookie(res, req, state);
+  const authorizeUrl = new URL(`https://www.facebook.com/${cfg.apiVersion}/dialog/oauth`);
+  authorizeUrl.search = new URLSearchParams({
+    client_id: cfg.appId,
+    config_id: cfg.configId,
+    redirect_uri: cfg.redirectUri,
+    response_type: 'code',
+    state,
+    prompt: 'login'
+  }).toString();
+  res.redirect(302, authorizeUrl.toString());
+});
+app.get('/api/auth/instagram/callback', async (req, res) => {
+  const expectedState = readOAuthState(req);
+  const suppliedState = typeof req.query.state === 'string' ? req.query.state : '';
+  clearOAuthStateCookie(res, req);
+  if (!oauthReady()) return authErrorRedirect(res, 'setup_required');
+  if (req.query.error) return authErrorRedirect(res, 'cancelled');
+  if (!expectedState || !suppliedState || !timingSafeTextEqual(expectedState, suppliedState)) return authErrorRedirect(res, 'state_invalid');
+  if (typeof req.query.code !== 'string' || !req.query.code) return authErrorRedirect(res, 'code_missing');
+
+  const cfg = metaOAuthConfig();
+  try {
+    const tokenUrl = new URL(`https://graph.facebook.com/${cfg.apiVersion}/oauth/access_token`);
+    tokenUrl.search = new URLSearchParams({
+      client_id: cfg.appId,
+      client_secret: cfg.appSecret,
+      redirect_uri: cfg.redirectUri,
+      code: req.query.code
+    }).toString();
+    const tokenResponse = await fetch(tokenUrl, { signal: AbortSignal.timeout(15_000) });
+    const tokenData = await tokenResponse.json().catch(() => ({}));
+    if (!tokenResponse.ok || tokenData.error || typeof tokenData.access_token !== 'string' || !tokenData.access_token) {
+      return authErrorRedirect(res, 'token_exchange_failed');
+    }
+
+    const accounts = await getInstagramAccounts({ token: tokenData.access_token, appSecret: cfg.appSecret, apiVersion: cfg.apiVersion, accountId: '' });
+    if (accounts.length !== 1) return authErrorRedirect(res, 'select_one_account');
+    const account = accounts[0];
+    const now = Math.floor(Date.now() / 1000);
+    const expiresIn = Number(tokenData.expires_in);
+    const session = {
+      iat: now,
+      ...(Number.isFinite(expiresIn) && expiresIn > 0 ? { exp: now + expiresIn } : {}),
+      token: tokenData.access_token,
+      accountId: String(account.id),
+      username: String(account.username || '')
+    };
+    setSessionCookie(res, req, session, sessionSecret());
+    return authErrorRedirect(res, 'connected');
+  } catch {
+    return authErrorRedirect(res, 'account_lookup_failed');
+  }
+});
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path === '/session' || req.path.startsWith('/session/') || req.path.startsWith('/webhooks/')) return next();
-  if (!liveCredentialsConfigured()) return next();
-  if (!process.env.REPLYFLOW_ADMIN_PASSWORD || !process.env.REPLYFLOW_SESSION_SECRET) return res.status(503).json({ error: 'Live Instagram is locked. The server owner must set REPLYFLOW_ADMIN_PASSWORD and REPLYFLOW_SESSION_SECRET.' });
-  if (!isSessionValid(req)) return res.status(401).json({ error: 'Sign in to the ReplyFlow server to access this Instagram account.' });
+  if (req.path === '/health' || req.path === '/session' || req.path.startsWith('/session/') || req.path.startsWith('/auth/instagram') || req.path.startsWith('/webhooks/')) return next();
+  if (!authRequired()) return next();
+  if (!requestSession(req)) return res.status(401).json({ error: 'Connect your Instagram account to access this workspace.', code: 'INSTAGRAM_LOGIN_REQUIRED' });
   next();
 });
 
@@ -99,14 +148,14 @@ let demoMode = true;
 const demo = () => !LIVE_AUTOMATION_AVAILABLE || demoMode;
 const logEvent = (entry) => { logs.unshift({ id: crypto.randomUUID(), time: new Date().toISOString(), ...entry }); logs = logs.slice(0, 200); };
 
-app.get('/api/health', (_req, res) => {
-  const config = instagramConfig();
-  res.json({ ok: true, demo: demo(), connected: Boolean(config.token), integration: 'instagram-unified-login' });
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, demo: demo(), connected: Boolean(requestSession(req)), integration: 'instagram-unified-login' });
 });
-app.get('/api/instagram/account', async (_req, res) => {
-  if (!instagramConfig().token) return res.json({ connected: false, demo: demo(), accounts: [] });
+app.get('/api/instagram/account', async (req, res) => {
+  const config = requestInstagramConfig(req);
+  if (!requestSession(req) || !config.token) return res.json({ connected: false, demo: demo(), accounts: [] });
   try {
-    const accounts = await getInstagramAccounts();
+    const accounts = await getInstagramAccounts(config);
     res.json({ connected: true, demo: demo(), accounts });
   } catch (error) {
     res.status(error.status || 502).json({ connected: false, error: error.message, code: error.code || 'INSTAGRAM_API_ERROR' });
@@ -128,9 +177,9 @@ app.get('/api/auth/instagram', async (_req, res) => {
   }
 });
 app.get('/api/reels', async (req, res) => {
-  if (demo() && !instagramConfig().token) return res.json({ reels: demoReels, demo: true });
+  if (demo() && !requestSession(req)) return res.json({ reels: demoReels, demo: true });
   try {
-    const config = instagramConfig();
+    const config = requestInstagramConfig(req);
     const accounts = await getInstagramAccounts(config);
     const requested = req.query.accountId;
     const account = requested ? accounts.find((item) => item.id === requested) : accounts[0];

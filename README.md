@@ -1,6 +1,6 @@
 # ReplyFlow
 
-A responsive, dark-mode Instagram automation dashboard with an Android WebView wrapper. Demo mode supports sample Reels, building rules, simulated sends, and local activity history.
+A responsive Instagram automation dashboard with a safe Demo/Simulation mode. Demo mode supports sample Reels, building comment-to-DM rules, simulated sends, and local activity history. The Android package is a WebView wrapper, not a native implementation; see [ANDROID_APK.md](./ANDROID_APK.md).
 
 ## Run locally
 
@@ -10,14 +10,18 @@ npm ci
 npm run dev
 ```
 
-The Vite app proxies `/api` requests to Express on port 3001. Run `npm test` for the Graph API service tests and `npm run build` for a production frontend build.
+The Vite app proxies `/api` requests to Express on port 3001. Run `npm test` for backend and OAuth regression tests and `npm run build` for a production frontend build.
 
-## Instagram connection status
+## Instagram connection
 
-The first live-connection step is implemented for the app's **Unified Login** token. Set `META_ACCESS_TOKEN` in the server environment (never in the browser/APK); `GET /api/instagram/account` resolves assigned professional accounts and `GET /api/reels` fetches their Reel/video media. Optionally set `IG_ACCOUNT_ID` to pin and verify an account. When a token is configured, account endpoints require a single-owner password session (`REPLYFLOW_ADMIN_PASSWORD` plus `REPLYFLOW_SESSION_SECRET`). The access token is never returned to the browser. Vercel serverless routing is configured in `api/[...all].js` and `vercel.json`. See [SETUP.md](./SETUP.md) for the rest.
+Production connection uses **Meta Unified Login**. There is no separate ReplyFlow password. The server starts Meta OAuth, validates a CSRF state value, exchanges the authorization code server-side, and puts the Instagram access token in an encrypted HttpOnly cookie. The token is never returned to page JavaScript or embedded in the APK. Configure the Meta App ID, App Secret, Unified Login configuration ID, exact callback URI, and session secret privately; see [CONNECT_INSTAGRAM.md](./CONNECT_INSTAGRAM.md).
 
-**Live comment-to-DM automation is not ready yet.** The webhook receiver verifies and acknowledges events but does not process rules or send DMs/replies. Rules and logs currently use in-memory API storage and local browser storage. Do not switch to live sending until persistent storage, auth/ownership controls, webhook deduplication/queueing, policy checks, delivery handling, and Meta end-to-end tests are complete.
+The exact OAuth callback is `https://replyflow-free-automations.vercel.app/api/auth/instagram/callback`. Configure it in Meta and in Vercel's `META_OAUTH_REDIRECT_URI` variable.
+
+## Automation status
+
+**Live comment-to-DM automation is not ready.** Account/Reel reads and simulated workflows are supported after connecting. The webhook only acknowledges events; automation rules/logs are not durably stored, comments are not processed into real actions, and no public replies or DMs are sent. Follower status cannot generally be verified for arbitrary commenters. Keep Demo mode on until durable storage, webhook signature validation and deduplication, policy handling, and Meta end-to-end tests are complete.
 
 ## Android
 
-See [ANDROID_APK.md](./ANDROID_APK.md) for the Android Studio/CLI steps and the GitHub Actions APK workflow. The APK contains only the frontend; API credentials stay server-side.
+See [ANDROID_APK.md](./ANDROID_APK.md) for build steps and the GitHub Actions APK workflow. The APK contains frontend assets only. Meta credentials stay server-side.

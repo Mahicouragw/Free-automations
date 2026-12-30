@@ -1,39 +1,54 @@
-# Connect your Unified Login account
+# Connect Instagram with Meta Unified Login
 
-You created the Meta app and generated an Instagram professional-account token. **Never paste that token into chat or a browser form, include it in the APK, expose it as a `VITE_*` variable, or commit it to Git.**
+ReplyFlow now uses Meta's OAuth authorization flow for Instagram. **There is no separate ReplyFlow password.** The website sends you to Meta so you can sign in there and approve access. Your Instagram password and Meta App Secret must never be entered in ReplyFlow or sent in chat.
 
-## Backend work completed
+## What works after connecting
 
-- `META_ACCESS_TOKEN` is read server-side only.
-- `GET /api/instagram/account` checks assigned Instagram professional accounts using the Unified Login token.
-- `GET /api/reels` fetches your own Reel/video media.
-- When a token is configured, the account API requires a private single-owner password session. It uses `REPLYFLOW_ADMIN_PASSWORD` and `REPLYFLOW_SESSION_SECRET`; the password session is an HttpOnly signed cookie.
-- Vercel serverless entry and static frontend build are configured.
-- Demo mode remains fail-closed; public comments and DMs are not sent.
+- Meta returns an authorization code to ReplyFlow's server.
+- The server exchanges it for a token, checks the shared Instagram account, and stores the token only inside an encrypted, HttpOnly cookie. Browser JavaScript never receives the token.
+- The account and Reel read endpoints can then be tested.
+- Demo mode stays on. Creating rules and testing them is simulation only; public comment replies, DMs, webhook-triggered automation, persistent rules, and follower checking are **not live yet**.
 
-## Secure host settings
+## One-time Meta setup
 
-After the Vercel project is deployed, add these in **Project → Settings → Environment Variables**. Do not put secret values in chat.
+Use a Business or Creator Instagram account. In [Meta for Developers](https://developers.facebook.com/apps/), open your **Free Automations** app and its **Manage messaging & content on Instagram → Customize → API setup with Unified Login** area.
 
-1. `META_ACCESS_TOKEN` — the token from Meta. Mark it Sensitive/Encrypted.
-2. `REPLYFLOW_ADMIN_PASSWORD` — create a long unique password for your ReplyFlow sign-in.
-3. `REPLYFLOW_SESSION_SECRET` — generate a separate random string at least 32 characters long.
-4. `APP_ALLOWED_ORIGINS` — set to `capacitor://localhost,https://localhost` for the Android WebView.
-5. Keep `DEMO_MODE` as `true`.
-6. Later, before configuring webhooks, add `META_APP_SECRET` and a random `META_WEBHOOK_VERIFY_TOKEN`. Both must stay server-side.
+1. Create or edit a Unified Login configuration.
+2. Share only the Instagram professional account you want ReplyFlow to use. This build expects exactly one account in the configuration.
+3. Grant only the permissions the configuration requires. Account/Reel reads need `instagram_basic`; comment and messaging permissions are required for their future features, but those features remain disabled in ReplyFlow.
+4. Add this exact OAuth redirect URL to the configuration:
+   `https://replyflow-free-automations.vercel.app/api/auth/instagram/callback`
+5. Save the configuration and note the **Meta App ID**, **App Secret**, and **configuration ID**. Do not paste the App Secret into chat.
 
-If Meta's assigned-account lookup fails, the app may also need `IG_ACCOUNT_ID` configured in the same private settings. Do not add it unless the API response tells us to.
+Meta's [Instagram Platform overview](https://developers.facebook.com/docs/instagram-platform/overview/) explains account eligibility and permission/access requirements. If Meta says the app is in Development mode, the Instagram account must be an app/tester role account; other users may require App Review and Advanced Access.
 
-## Safe connection check
+## Add the settings privately in Vercel
 
-After the server variables are set and the Vercel deployment has been redeployed, open the site, sign in with your `REPLYFLOW_ADMIN_PASSWORD`, and check the account status. Or, while signed in, open these paths on the deployed host:
+Open [ReplyFlow's Vercel Environment Variables](https://vercel.com/numbersareplaying-1136s-projects/replyflow-free-automations/settings/environment-variables). Add these for **Production**:
 
-- `/api/health` — safe status (never returns a token).
-- `/api/instagram/account` — should show your account username and ID, but never the token.
-- `/api/reels` — should list your own Reel/video media.
+| Variable | What to enter |
+| --- | --- |
+| `META_APP_ID` | Meta app ID for **Free Automations** |
+| `META_APP_SECRET` | Meta App Secret; mark Sensitive/Encrypted |
+| `META_INSTAGRAM_CONFIG_ID` | ID of the Unified Login configuration you created |
+| `META_OAUTH_REDIRECT_URI` | `https://replyflow-free-automations.vercel.app/api/auth/instagram/callback` |
+| `REPLYFLOW_SESSION_SECRET` | Long random value (32+ characters); keep its existing value if it is already strong |
+| `DEMO_MODE` | `true` |
 
-If Meta returns `NO_ASSIGNED_INSTAGRAM_ACCOUNT`, verify that the same professional account is assigned to the Unified Login configuration that generated the token. If it returns a permissions error, inspect the configuration's permissions in Meta. Do not fix it by sharing a more privileged token.
+Do not add any of these as `VITE_*` variables. The existing `META_ACCESS_TOKEN` is no longer used as a sign-in method; OAuth supplies the authorized account token after the user approves Meta's dialog. After saving settings, redeploy the latest ReplyFlow production build so the server receives them.
 
-## Still not live automation
+## Connect from the website
 
-This stage reads account/Reel data only. It does not persist rules durably, process comments into actions, send private replies/DMs or public replies, or check whether a commenter follows you. The webhook receiver currently only verifies and acknowledges events. Keep Demo mode on and do not expect automated messages until those features are finished and tested against Meta's current policy and permissions.
+1. Open [ReplyFlow](https://replyflow-free-automations.vercel.app).
+2. Choose **Connect Instagram** / **Continue with Instagram**.
+3. Sign in on Meta's page, choose the intended Instagram professional account, and approve the requested access.
+4. Return to ReplyFlow. The account and Reels should appear while **Demo mode** remains on.
+
+If the connection fails, share only the short status message shown by ReplyFlow. Never send an Instagram password, access token, App Secret, OAuth code, or a screenshot of a browser Network request.
+
+## Safety and unfinished work
+
+- OAuth uses a state cookie to prevent cross-site request forgery; the callback rejects mismatched state.
+- Access tokens are encrypted in an HttpOnly cookie, are not returned in API responses, and are not placed in the APK or frontend bundle.
+- This release rejects a Meta configuration that shares zero or multiple Instagram accounts; configure one intended professional account.
+- The comment webhook only acknowledges events today. Real comment-triggered DMs/public replies require durable automation storage, webhook signature checks and deduplication, correct Meta permissions, delivery-window and policy handling, and end-to-end testing. Follower status is not generally verifiable for arbitrary commenters. Keep Demo mode on until those parts are implemented and verified.
