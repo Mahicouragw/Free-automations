@@ -14,7 +14,7 @@ The Vite app proxies `/api` requests to Express on port 3001. Run `npm test` for
 
 ## Instagram connection status
 
-The first live-connection step is implemented for the app's **Unified Login** token. Set `META_ACCESS_TOKEN` in the server environment (never in the browser/APK); `GET /api/instagram/account` resolves assigned professional accounts and `GET /api/reels` fetches their Reel/video media. Optionally set `IG_ACCOUNT_ID` to pin and verify an account. See [SETUP.md](./SETUP.md) for credentials, permissions, and webhook configuration.
+The first live-connection step is implemented for the app's **Unified Login** token. Set `META_ACCESS_TOKEN` in the server environment (never in the browser/APK); `GET /api/instagram/account` resolves assigned professional accounts and `GET /api/reels` fetches their Reel/video media. Optionally set `IG_ACCOUNT_ID` to pin and verify an account. When a token is configured, account endpoints require a single-owner password session (`REPLYFLOW_ADMIN_PASSWORD` plus `REPLYFLOW_SESSION_SECRET`). The access token is never returned to the browser. Vercel serverless routing is configured in `api/[...all].js` and `vercel.json`. See [SETUP.md](./SETUP.md) for the rest.
 
 **Live comment-to-DM automation is not ready yet.** The webhook receiver verifies and acknowledges events but does not process rules or send DMs/replies. Rules and logs currently use in-memory API storage and local browser storage. Do not switch to live sending until persistent storage, auth/ownership controls, webhook deduplication/queueing, policy checks, delivery handling, and Meta end-to-end tests are complete.
 

@@ -9,8 +9,79 @@ import { getInstagramAccounts, getInstagramMedia, instagramConfig } from './inst
 const app = express();
 const port = Number(process.env.PORT || 3001);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-app.use(cors());
+const allowedOrigins = new Set((process.env.APP_ALLOWED_ORIGINS || 'capacitor://localhost,https://localhost').split(',').map((value) => value.trim()).filter(Boolean));
+app.use(cors({
+  credentials: true,
+  origin(origin, callback) {
+    if (!origin) return callback(null, false);
+    if (allowedOrigins.has(origin)) return callback(null, origin);
+    if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return callback(null, origin);
+    return callback(null, false);
+  }
+}));
 app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
+app.disable('x-powered-by');
+
+const SESSION_COOKIE = 'replyflow_session';
+const SESSION_TTL_SECONDS = 12 * 60 * 60;
+const loginAttempts = new Map();
+const timingSafeTextEqual = (left, right) => {
+  const a = Buffer.from(String(left)); const b = Buffer.from(String(right));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+const sessionSignature = (payload, secret) => crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+const cookieValue = (req, name) => {
+  const cookies = (req.headers.cookie || '').split(';');
+  const pair = cookies.map((item) => item.trim()).find((item) => item.startsWith(`${name}=`));
+  return pair ? decodeURIComponent(pair.slice(name.length + 1)) : '';
+};
+const isSessionValid = (req) => {
+  const secret = process.env.REPLYFLOW_SESSION_SECRET;
+  if (!secret) return false;
+  const [issuedText, nonce, signature, extra] = cookieValue(req, SESSION_COOKIE).split('.');
+  if (!issuedText || !nonce || !signature || extra !== undefined) return false;
+  const issued = Number(issuedText);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(issued) || issued > now + 60 || now - issued > SESSION_TTL_SECONDS) return false;
+  return timingSafeTextEqual(signature, sessionSignature(`${issuedText}.${nonce}`, secret));
+};
+const liveCredentialsConfigured = () => Boolean(process.env.META_ACCESS_TOKEN || process.env.IG_ACCESS_TOKEN);
+app.get('/api/session', (req, res) => res.json({
+  required: liveCredentialsConfigured(),
+  authenticated: !liveCredentialsConfigured() || isSessionValid(req),
+  demo: demo()
+}));
+app.post('/api/session/login', (req, res) => {
+  const adminPassword = process.env.REPLYFLOW_ADMIN_PASSWORD;
+  const sessionSecret = process.env.REPLYFLOW_SESSION_SECRET;
+  if (!liveCredentialsConfigured()) return res.status(409).json({ error: 'Add the server token before signing in.' });
+  if (!adminPassword || !sessionSecret) return res.status(503).json({ error: 'The server owner must configure REPLYFLOW_ADMIN_PASSWORD and REPLYFLOW_SESSION_SECRET before connecting Instagram.' });
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const attempt = loginAttempts.get(ip) || { count: 0, until: Date.now() + 60_000 };
+  if (attempt.until <= Date.now()) { attempt.count = 0; attempt.until = Date.now() + 60_000; }
+  if (attempt.count >= 8) return res.status(429).json({ error: 'Too many sign-in attempts. Wait one minute and try again.' });
+  attempt.count += 1; loginAttempts.set(ip, attempt);
+  if (!timingSafeTextEqual(req.body?.password || '', adminPassword)) return res.status(401).json({ error: 'That server password did not match.' });
+  loginAttempts.delete(ip);
+  const issued = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomBytes(18).toString('base64url');
+  const payload = `${issued}.${nonce}`;
+  const signature = sessionSignature(payload, sessionSecret);
+  const secure = req.secure || req.get('x-forwarded-proto') === 'https';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; HttpOnly; SameSite=${secure ? 'None' : 'Lax'}; Path=/api; Max-Age=${SESSION_TTL_SECONDS}${secure ? '; Secure' : ''}`);
+  res.json({ authenticated: true });
+});
+app.post('/api/session/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api; Max-Age=0; Secure`);
+  res.json({ authenticated: false });
+});
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path === '/session' || req.path.startsWith('/session/') || req.path.startsWith('/webhooks/')) return next();
+  if (!liveCredentialsConfigured()) return next();
+  if (!process.env.REPLYFLOW_ADMIN_PASSWORD || !process.env.REPLYFLOW_SESSION_SECRET) return res.status(503).json({ error: 'Live Instagram is locked. The server owner must set REPLYFLOW_ADMIN_PASSWORD and REPLYFLOW_SESSION_SECRET.' });
+  if (!isSessionValid(req)) return res.status(401).json({ error: 'Sign in to the ReplyFlow server to access this Instagram account.' });
+  next();
+});
 
 let automations = [];
 let logs = [];
@@ -118,4 +189,8 @@ if (process.env.NODE_ENV === 'production') {
   app.use(express.static(dist));
   app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
-app.listen(port, '0.0.0.0', () => console.log(`ReplyFlow API listening on ${port} · ${demo() ? 'demo mode' : 'live scaffold'}`));
+if (process.env.VERCEL !== '1') {
+  app.listen(port, '0.0.0.0', () => console.log(`ReplyFlow API listening on ${port} · ${demo() ? 'demo mode' : 'live scaffold'}`));
+}
+
+export default app;

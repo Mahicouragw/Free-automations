@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, Check, CheckCircle2, ChevronDown,
@@ -26,7 +26,7 @@ const initialLogs = [
 const readStore = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const saveStore = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
 const reelOf = (id) => reelData.find((r) => r.id === id) || reelData[0];
-const apiFetch = (path, options) => fetch(`${import.meta.env.VITE_API_BASE_URL || ''}${path}`, options);
+const apiFetch = (path, options = {}) => fetch(`${import.meta.env.VITE_API_BASE_URL || ''}${path}`, { credentials: 'include', ...options });
 const niceTime = (time) => { const mins = Math.max(1, Math.round((Date.now() - new Date(time).getTime()) / 60000)); return mins < 60 ? `${mins}m ago` : mins < 1440 ? `${Math.floor(mins / 60)}h ago` : `${Math.floor(mins / 1440)}d ago`; };
 
 function App() {
@@ -35,6 +35,11 @@ function App() {
   const [demo, setDemo] = useState(() => readStore('replyflow_demo', true));
   const [connected, setConnected] = useState(false);
   const [connectedAccount, setConnectedAccount] = useState(null);
+  const [serverRequiresAuth, setServerRequiresAuth] = useState(false);
+  const [serverAuthenticated, setServerAuthenticated] = useState(true);
+  const [serverPassword, setServerPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
   const [reels, setReels] = useState(reelData);
   const [loadingReels, setLoadingReels] = useState(false);
   const [view, setView] = useState('dashboard');
@@ -50,14 +55,29 @@ function App() {
   useEffect(() => { saveStore('replyflow_rules', rules); }, [rules]);
   useEffect(() => { saveStore('replyflow_logs', logs); }, [logs]);
   useEffect(() => { saveStore('replyflow_demo', demo); }, [demo]);
+  const refreshConnection = useCallback(async () => {
+    try {
+      const sessionResponse = await apiFetch('/api/session');
+      const session = await sessionResponse.json();
+      setServerRequiresAuth(Boolean(session.required));
+      setServerAuthenticated(Boolean(session.authenticated));
+      if (typeof session.demo === 'boolean') setDemo(session.demo);
+      if (!session.authenticated) return;
+      const accountResponse = await apiFetch('/api/instagram/account');
+      const accountData = await accountResponse.json();
+      if (accountResponse.status === 401) { setServerRequiresAuth(true); setServerAuthenticated(false); return; }
+      setConnected(Boolean(accountData.connected));
+      setConnectedAccount(accountData.accounts?.[0] || null);
+      const reelsResponse = await apiFetch('/api/reels');
+      const reelDataResponse = await reelsResponse.json();
+      if (reelsResponse.ok && reelDataResponse.reels?.length) setReels(reelDataResponse.reels);
+      if (!accountResponse.ok && accountData.error) setToast(accountData.error);
+    } catch {}
+  }, []);
   useEffect(() => {
     apiFetch('/api/health').then((r) => r.json()).then((d) => { if (typeof d.demo === 'boolean') setDemo(d.demo); }).catch(() => {});
-    apiFetch('/api/instagram/account').then((r) => r.json()).then((d) => {
-      setConnected(Boolean(d.connected));
-      setConnectedAccount(d.accounts?.[0] || null);
-    }).catch(() => {});
-    apiFetch('/api/reels').then((r) => r.json()).then((d) => { if (d.reels?.length) setReels(d.reels); }).catch(() => {});
-  }, []);
+    refreshConnection();
+  }, [refreshConnection]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 3000); return () => clearTimeout(timer); }, [toast]);
 
   const activeCount = rules.filter((r) => r.status === 'active').length;
@@ -107,6 +127,16 @@ function App() {
     if (demo) { setModal('connect'); return; }
     try { const data = await apiFetch('/api/auth/instagram').then((r) => r.json()); if (data.url) window.location.href = data.url; else setToast(data.error || 'Set up Meta credentials on the server first'); } catch { setModal('connect'); }
   };
+  const signIntoServer = async (event) => {
+    event.preventDefault(); setLoginBusy(true); setLoginError('');
+    try {
+      const response = await apiFetch('/api/session/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: serverPassword }) });
+      const data = await response.json();
+      if (!response.ok) { setLoginError(data.error || 'Could not sign in.'); return; }
+      setServerAuthenticated(true); setServerPassword(''); await refreshConnection();
+    } catch { setLoginError('Could not reach the ReplyFlow server. Try again.'); }
+    finally { setLoginBusy(false); }
+  };
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
@@ -149,6 +179,7 @@ function App() {
     {modal === 'connect' && <Modal onClose={() => setModal(null)} title="Connect Instagram"><div className="connect-modal-content"><div className="connect-modal-icon"><Instagram size={25}/></div><h3>Bring your conversations together.</h3><p>Connect a professional Instagram account to load your Reels and reply to comments automatically.</p><div className="connect-steps"><div><span>1</span><p>Switch to a <strong>Business or Creator</strong> Instagram account.</p></div><div><span>2</span><p>Link your Instagram to a <strong>Facebook Page</strong>.</p></div><div><span>3</span><p>Add your Meta credentials to the server using <strong>SETUP.md</strong>.</p></div></div><button className="button-primary connect-modal-button" onClick={() => { setModal(null); changeView('settings'); setToast('Follow SETUP.md to add credentials securely'); }}>Go to account settings <ArrowRight size={15}/></button><div className="safe-note"><ShieldCheck size={14}/> Demo mode is safe to explore — no messages will be sent.</div></div></Modal>}
     {modal === 'help' && <Modal onClose={() => setModal(null)} title="Quick setup guide"><div className="help-modal-content"><p>Get ReplyFlow ready for your Instagram account in a few steps.</p><ol><li>In <strong>Meta for Developers</strong>, create an app and add Instagram Graph API + Webhooks products.</li><li>Connect your professional Instagram account to a Facebook Page, then add the app roles and permissions.</li><li>Set server variables from <strong>.env.example</strong>, then deploy your API with a public HTTPS URL.</li><li>Register <code>/api/webhooks/instagram</code> for the <code>comments</code> field and verify the callback.</li></ol><p className="help-doc-link"><FileText size={15}/> Full, permission-aware guide: <strong>SETUP.md</strong></p><button className="button-primary" onClick={() => { setModal(null); changeView('settings'); }}>Open settings <ArrowRight size={14}/></button></div></Modal>}
     {modal?.type === 'delete' && <Modal onClose={() => setModal(null)} title="Delete automation?"><div className="delete-modal"><div className="delete-icon"><Trash2 size={22}/></div><p>This will permanently remove the automation for <strong>{reelOf(modal.rule.reelId).caption}</strong>.</p><div className="modal-actions"><button className="button-outline" onClick={() => setModal(null)}>Keep automation</button><button className="button-danger" onClick={() => deleteRule(modal.rule)}><Trash2 size={15}/> Delete automation</button></div></div></Modal>}
+    {serverRequiresAuth && !serverAuthenticated && <div className="server-login-backdrop"><form className="server-login-card" onSubmit={signIntoServer}><div className="login-brand-mark"><Sparkles size={20}/></div><div className="section-kicker">PRIVATE WORKSPACE</div><h2>Sign in to ReplyFlow</h2><p>Your Instagram connection is protected. Enter the private workspace password set by the server owner.</p><label htmlFor="server-password">Workspace password</label><input id="server-password" type="password" autoComplete="current-password" value={serverPassword} onChange={(e) => setServerPassword(e.target.value)} required autoFocus/><small className="login-error">{loginError}</small><button className="button-primary" disabled={loginBusy}>{loginBusy ? <LoaderCircle size={15} className="spin"/> : <ShieldCheck size={15}/>} {loginBusy ? 'Signing in…' : 'Sign in securely'}</button><span className="login-footnote">Your password is checked by the server and is not saved in this browser.</span></form></div>}
     {toast && <div className="toast-message"><span><CheckCircle2 size={17}/></span>{toast}<button onClick={() => setToast('')} aria-label="Dismiss"><X size={15}/></button></div>}
   </div>;
 }
