@@ -20,7 +20,7 @@ The exact OAuth callback is `https://replyflow-free-automations.vercel.app/api/a
 
 ## Automation status
 
-**Live comment-to-DM automation is not ready.** Account/Reel reads and simulated workflows are supported after connecting. The webhook only acknowledges events; automation rules/logs are not durably stored, comments are not processed into real actions, and no public replies or DMs are sent. Follower status cannot generally be verified for arbitrary commenters. Keep Demo mode on until durable storage, webhook signature validation and deduplication, policy handling, and Meta end-to-end tests are complete.
+**Live comment-to-DM automation is not ready.** Account/Reel reads and simulated workflows are supported after connecting. A server-only TiDB Cloud adapter and SQL migration now provide the foundation for per-account rules, activity history, and webhook-event deduplication, but they are inactive until a dedicated TiDB database is configured. The webhook still does not process comments into real actions, and no public replies or DMs are sent. Follower status cannot generally be verified for arbitrary commenters. Keep Demo mode on until storage is configured, the webhook processor and Meta delivery are implemented, and end-to-end tests pass. TiDB is storage only; automation logic remains in ReplyFlow. Meta's API and a public server are unavoidable for Instagram events.
 
 ## Android
 

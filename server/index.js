@@ -9,6 +9,10 @@ import {
   clearOAuthStateCookie, clearSessionCookie, readOAuthState,
   readSession, setOAuthStateCookie, setSessionCookie
 } from './session.js';
+import {
+  clearActivity, deleteAutomation, hasStoreConfig, listActivity, listAutomations,
+  saveAutomation, updateAutomation
+} from './store.js';
 
 const app = express();
 const port = Number(process.env.PORT || 3001);
@@ -190,22 +194,64 @@ app.get('/api/reels', async (req, res) => {
     res.status(error.status || 502).json({ error: error.message, code: error.code || 'INSTAGRAM_API_ERROR' });
   }
 });
-app.get('/api/automations', (_req, res) => res.json({ automations }));
-app.post('/api/automations', (req, res) => {
+app.get('/api/automations', async (req, res) => {
+  const session = requestSession(req);
+  if (!session) return res.json({ automations });
+  if (!hasStoreConfig()) return res.status(503).json({ error: 'ReplyFlow database is not configured; this connected account cannot save rules reliably.', code: 'STORE_NOT_CONFIGURED' });
+  try { return res.json({ automations: await listAutomations(session.accountId) }); }
+  catch (error) { return res.status(error.status || 503).json({ error: error.message, code: error.code || 'STORE_UNAVAILABLE' }); }
+});
+app.post('/api/automations', async (req, res) => {
   const rule = req.body;
   if (!rule?.reelId || !Array.isArray(rule.keywords) || !rule.keywords.length) return res.status(400).json({ error: 'Choose a Reel and add at least one keyword.' });
+  const session = requestSession(req);
+  if (session && !hasStoreConfig()) return res.status(503).json({ error: 'ReplyFlow database is not configured; this connected account cannot save rules reliably.', code: 'STORE_NOT_CONFIGURED' });
   const now = new Date().toISOString();
   const saved = { ...rule, id: rule.id || crypto.randomUUID(), status: rule.status || 'active', updatedAt: now };
-  automations = [saved, ...automations.filter((r) => r.id !== saved.id)];
-  res.status(201).json({ automation: saved });
+  try {
+    const result = session ? await saveAutomation(session.accountId, saved) : saved;
+    if (!session) automations = [result, ...automations.filter((item) => item.id !== result.id)];
+    return res.status(201).json({ automation: result });
+  } catch (error) { return res.status(error.status || 503).json({ error: error.message, code: error.code || 'STORE_UNAVAILABLE' }); }
 });
-app.patch('/api/automations/:id', (req, res) => {
-  automations = automations.map((r) => r.id === req.params.id ? { ...r, ...req.body, updatedAt: new Date().toISOString() } : r);
-  res.json({ automations });
+app.patch('/api/automations/:id', async (req, res) => {
+  const session = requestSession(req);
+  if (session && !hasStoreConfig()) return res.status(503).json({ error: 'ReplyFlow database is not configured; this connected account cannot save rules reliably.', code: 'STORE_NOT_CONFIGURED' });
+  try {
+    if (session) {
+      const updated = await updateAutomation(session.accountId, req.params.id, req.body);
+      if (!updated) return res.status(404).json({ error: 'Automation not found.' });
+      return res.json({ automation: updated });
+    }
+    automations = automations.map((item) => item.id === req.params.id ? { ...item, ...req.body, updatedAt: new Date().toISOString() } : item);
+    return res.json({ automations });
+  } catch (error) { return res.status(error.status || 503).json({ error: error.message, code: error.code || 'STORE_UNAVAILABLE' }); }
 });
-app.delete('/api/automations/:id', (req, res) => { automations = automations.filter((r) => r.id !== req.params.id); res.json({ ok: true }); });
-app.get('/api/logs', (_req, res) => res.json({ logs }));
-app.delete('/api/logs', (_req, res) => { logs = []; res.json({ ok: true }); });
+app.delete('/api/automations/:id', async (req, res) => {
+  const session = requestSession(req);
+  if (session && !hasStoreConfig()) return res.status(503).json({ error: 'ReplyFlow database is not configured; this connected account cannot save rules reliably.', code: 'STORE_NOT_CONFIGURED' });
+  try {
+    if (session) await deleteAutomation(session.accountId, req.params.id);
+    else automations = automations.filter((item) => item.id !== req.params.id);
+    return res.json({ ok: true });
+  } catch (error) { return res.status(error.status || 503).json({ error: error.message, code: error.code || 'STORE_UNAVAILABLE' }); }
+});
+app.get('/api/logs', async (req, res) => {
+  const session = requestSession(req);
+  if (!session) return res.json({ logs });
+  if (!hasStoreConfig()) return res.status(503).json({ error: 'ReplyFlow database is not configured.', code: 'STORE_NOT_CONFIGURED' });
+  try { return res.json({ logs: await listActivity(session.accountId) }); }
+  catch (error) { return res.status(error.status || 503).json({ error: error.message, code: error.code || 'STORE_UNAVAILABLE' }); }
+});
+app.delete('/api/logs', async (req, res) => {
+  const session = requestSession(req);
+  if (session && !hasStoreConfig()) return res.status(503).json({ error: 'ReplyFlow database is not configured.', code: 'STORE_NOT_CONFIGURED' });
+  try {
+    if (session) await clearActivity(session.accountId);
+    else logs = [];
+    return res.json({ ok: true });
+  } catch (error) { return res.status(error.status || 503).json({ error: error.message, code: error.code || 'STORE_UNAVAILABLE' }); }
+});
 app.post('/api/simulate', (req, res) => {
   const { automationId, comment = 'LINK please!', username = 'maya.creates', rule: suppliedRule } = req.body;
   const rule = automations.find((r) => r.id === automationId) || suppliedRule || automations[0];

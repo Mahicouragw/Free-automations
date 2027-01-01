@@ -7,7 +7,8 @@ ReplyFlow now uses Meta's OAuth authorization flow for Instagram. **There is no 
 - Meta returns an authorization code to ReplyFlow's server.
 - The server exchanges it for a token, checks the shared Instagram account, and stores the token only inside an encrypted, HttpOnly cookie. Browser JavaScript never receives the token.
 - The account and Reel read endpoints can then be tested.
-- Demo mode stays on. Creating rules and testing them is simulation only; public comment replies, DMs, webhook-triggered automation, persistent rules, and follower checking are **not live yet**.
+- Demo mode stays on. Creating rules and testing them is simulation only; public comment replies, DMs, webhook-triggered automation, and follower checking are **not live yet**.
+- A server-only TiDB Cloud adapter and migration are prepared for durable rules, activity history, and webhook deduplication. This storage is not active until a TiDB database is configured.
 
 ## One-time Meta setup
 
@@ -36,6 +37,10 @@ Open [ReplyFlow's Vercel Environment Variables](https://vercel.com/numbersarepla
 | `DEMO_MODE` | `true` |
 
 Do not add any of these as `VITE_*` variables. The existing `META_ACCESS_TOKEN` is no longer used as a sign-in method; OAuth supplies the authorized account token after the user approves Meta's dialog. After saving settings, redeploy the latest ReplyFlow production build so the server receives them.
+
+### ReplyFlow storage
+
+Create a TiDB Cloud Starter instance. ReplyFlow creates its prefixed tables automatically when connected, so you do not need to use SQL Editor. Copy the connection string from TiDB's **Connect** dialog targeting the existing `/test` database and save it as the sensitive, server-only Production variable `TIDB_DATABASE_URL` in Vercel. The connection string contains credentials; never paste it here, put it in the APK, or use a `VITE_*` name. TiDB is only storage; ReplyFlow's server owns the automation logic. The free plan has quotas, not unlimited storage; see the [official pricing/quota page](https://www.pingcap.com/tidb-cloud-starter-pricing-details/).
 
 ## Connect from the website
 

@@ -69,6 +69,16 @@ function App() {
       const reelsResponse = await apiFetch('/api/reels');
       const reelDataResponse = await reelsResponse.json();
       if (reelsResponse.ok && reelDataResponse.reels?.length) setReels(reelDataResponse.reels);
+      const [automationsResponse, activityResponse] = await Promise.all([apiFetch('/api/automations'), apiFetch('/api/logs')]);
+      if (automationsResponse.ok) {
+        const saved = await automationsResponse.json();
+        if (Array.isArray(saved.automations)) setRules(saved.automations);
+      }
+      if (activityResponse.ok) {
+        const saved = await activityResponse.json();
+        if (Array.isArray(saved.logs)) setLogs(saved.logs);
+      }
+      if (!automationsResponse.ok && automationsResponse.status >= 500) setToast('ReplyFlow storage is not ready. Your automation was not loaded.');
       if (!accountResponse.ok && accountData.error) setToast(accountData.error);
     } catch {}
   }, []);
@@ -109,8 +119,16 @@ function App() {
     if (!rule.dmText.trim()) return setToast('Add a message for your DM');
     if (rule.payloadType !== 'text' && !rule.payload.url?.trim()) return setToast('Add a link or resource URL');
     const saved = { ...rule, id: rule.id || `rule-${Date.now()}`, updatedAt: new Date().toISOString() };
-    setRules((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)]);
-    apiFetch('/api/automations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(saved) }).catch(() => {});
+    let finalRule = saved;
+    try {
+      const response = await apiFetch('/api/automations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(saved) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok && serverRequiresAuth && serverAuthenticated) return setToast(result.error || 'ReplyFlow could not save this rule to its server.');
+      if (response.ok && result.automation) finalRule = result.automation;
+    } catch {
+      if (serverRequiresAuth && serverAuthenticated) return setToast('ReplyFlow server is unavailable. This rule was not saved.');
+    }
+    setRules((prev) => [finalRule, ...prev.filter((x) => x.id !== finalRule.id)]);
     setModal(null); setToast(demo ? 'Demo rule saved for simulation only' : 'Automation saved and activated');
   };
   const toggleRule = async (item) => { const updated = { ...item, status: item.status === 'active' ? 'paused' : 'active' }; setRules((prev) => prev.map((x) => x.id === item.id ? updated : x)); apiFetch(`/api/automations/${item.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) }).catch(() => {}); setToast(demo ? `Demo rule ${updated.status === 'active' ? 'enabled' : 'paused'}; no Instagram messages are sent` : updated.status === 'active' ? 'Automation activated' : 'Automation paused'); };

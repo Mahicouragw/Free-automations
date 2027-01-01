@@ -26,7 +26,10 @@ The exact callback must be registered in the Meta Unified Login configuration an
 
 - Meta Unified Login authorization and an encrypted HttpOnly session cookie are implemented in the server code.
 - After a successful Meta authorization, ReplyFlow verifies the shared Instagram professional account and reads its Reels.
-- Demo mode remains on. Rule editing and test actions are simulations; persistent rule storage, comment webhook processing, actual public replies/DMs, follower verification, and end-to-end live delivery are not implemented.
-- A valid Meta setup must share exactly one Instagram account for this current build. The user must have a Business or Creator Instagram account and the Meta configuration must grant the appropriate access.
+- Demo mode remains on. Rule editing and test actions are simulations; comment webhook processing, actual public replies/DMs, follower verification, and end-to-end live delivery are not implemented.
+- A server-only TiDB Cloud adapter is present for durable per-account rules, activity history, and idempotent webhook-event records. It creates its ReplyFlow-prefixed tables automatically on first use, so no SQL-editor steps are required.
+- To prepare storage, create a TiDB Cloud Starter instance and save its connection string targeting the existing `/test` database as the sensitive **server-only Production** variable `TIDB_DATABASE_URL` in Vercel. Never use a `VITE_` prefix or paste the connection string into chat. The SQL file in `database/tidb-migrations/` documents the schema but is not necessary to run manually.
+- The free allowance is not unlimited: TiDB publishes a monthly free quota for row/column storage and request units; when a free quota is exhausted, operations may be throttled until the quota resets. See the [official quota details](https://www.pingcap.com/tidb-cloud-starter-pricing-details/).
+- TiDB stores application state only. ReplyFlow remains responsible for automation logic; Meta's API/webhooks and a publicly reachable server are required to receive Instagram events. A valid Meta setup must share the intended Business or Creator account and grant the relevant permissions.
 
 Run `npm test` and `npm run build` to check the project. See [CONNECT_INSTAGRAM.md](./CONNECT_INSTAGRAM.md) for the secure Meta and Vercel setup steps.
