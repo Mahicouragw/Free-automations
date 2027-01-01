@@ -62,6 +62,7 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
     if (!autoCreateSchema) return;
     if (!schemaReady) {
       schemaReady = (async () => {
+        await conn.execute('USE test');
         for (const statement of schemaStatements) await conn.execute(statement);
       })().catch(() => {
         schemaReady = null;
@@ -79,6 +80,13 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
   const rowsOf = (result) => Array.isArray(result?.rows) ? result.rows : [];
 
   return {
+    async checkConnection() {
+      const conn = getConnection();
+      await ensureSchema(conn);
+      try { await conn.execute('SELECT 1 AS replyflow_storage_ok'); }
+      catch { throw new StoreError('ReplyFlow reached TiDB but could not verify the connection. Check the database endpoint and Starter quota.'); }
+      return true;
+    },
     async listAutomations(accountId) {
       const result = await query('SELECT id, rule_json, updated_at FROM replyflow_automations WHERE account_id = ? ORDER BY updated_at DESC LIMIT 200', [String(accountId)]);
       return rowsOf(result).map((row) => ({ ...(parseJson(row.rule_json) || {}), id: row.id, updatedAt: row.updated_at }));
@@ -128,6 +136,7 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
 }
 
 const defaultStore = createStore();
+export const checkStoreConnection = (...args) => defaultStore.checkConnection(...args);
 export const listAutomations = (...args) => defaultStore.listAutomations(...args);
 export const saveAutomation = (...args) => defaultStore.saveAutomation(...args);
 export const updateAutomation = (...args) => defaultStore.updateAutomation(...args);

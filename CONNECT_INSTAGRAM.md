@@ -40,7 +40,7 @@ Do not add any of these as `VITE_*` variables. The existing `META_ACCESS_TOKEN` 
 
 ### ReplyFlow storage
 
-Create a TiDB Cloud Starter instance. ReplyFlow creates its prefixed tables automatically when connected, so you do not need to use SQL Editor. Copy the connection string from TiDB's **Connect** dialog targeting the existing `/test` database and save it as the sensitive, server-only Production variable `TIDB_DATABASE_URL` in Vercel. The connection string contains credentials; never paste it here, put it in the APK, or use a `VITE_*` name. TiDB is only storage; ReplyFlow's server owns the automation logic. The free plan has quotas, not unlimited storage; see the [official pricing/quota page](https://www.pingcap.com/tidb-cloud-starter-pricing-details/).
+Create a TiDB Cloud Starter instance. ReplyFlow selects its existing `test` database and creates its prefixed tables automatically, so you do not need SQL Editor or a database-selection control. Copy the connection string from TiDB's **Connect** dialog and save it as the sensitive, server-only variable `TIDB_DATABASE_URL` in Vercel. The connection string contains credentials; never paste it here, put it in the APK, or use a `VITE_*` name. TiDB is only storage; ReplyFlow's server owns the automation logic. The free plan has quotas, not unlimited storage; see the [official pricing/quota page](https://www.pingcap.com/tidb-cloud-starter-pricing-details/).
 
 ## Connect from the website
 

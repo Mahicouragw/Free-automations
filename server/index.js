@@ -10,7 +10,7 @@ import {
   readSession, setOAuthStateCookie, setSessionCookie
 } from './session.js';
 import {
-  clearActivity, deleteAutomation, hasStoreConfig, listActivity, listAutomations,
+  checkStoreConnection, clearActivity, deleteAutomation, hasStoreConfig, listActivity, listAutomations,
   saveAutomation, updateAutomation
 } from './store.js';
 
@@ -154,6 +154,20 @@ const logEvent = (entry) => { logs.unshift({ id: crypto.randomUUID(), time: new 
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, demo: demo(), connected: Boolean(requestSession(req)), integration: 'instagram-unified-login' });
+});
+
+let lastStorageCheckAt = 0;
+app.get('/api/storage/check', async (_req, res) => {
+  if (process.env.VERCEL_ENV !== 'preview') return res.status(404).json({ ok: false, error: 'Not found.' });
+  if (Date.now() - lastStorageCheckAt < 15_000) return res.status(429).json({ ok: false, error: 'Please wait a few seconds before checking again.' });
+  lastStorageCheckAt = Date.now();
+  if (!hasStoreConfig()) return res.status(503).json({ ok: false, error: 'TiDB connection is not configured for this Preview.' });
+  try {
+    await checkStoreConnection();
+    return res.json({ ok: true, storage: 'connected', database: 'test', tables: 'ready' });
+  } catch (error) {
+    return res.status(error.status || 503).json({ ok: false, error: error.message || 'TiDB connection check failed.' });
+  }
 });
 app.get('/api/instagram/account', async (req, res) => {
   const config = requestInstagramConfig(req);

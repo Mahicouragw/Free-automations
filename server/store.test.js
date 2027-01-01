@@ -32,8 +32,20 @@ test('ReplyFlow creates its three prefixed tables automatically on first databas
   });
   await store.listAutomations('1789001');
   await store.listActivity('1789001');
+  assert.equal(statements[0], 'USE test');
   assert.equal(statements.filter((sql) => sql.startsWith('CREATE TABLE IF NOT EXISTS')).length, 3);
   assert.equal(statements.filter((sql) => sql.startsWith('SELECT')).length, 2);
+});
+
+test('storage check selects the existing test database, prepares tables, and performs a harmless query', async () => {
+  const statements = [];
+  const store = createStore({
+    databaseUrl,
+    connectImpl: () => ({ execute: async (sql) => { statements.push(sql); return { rows: [{ replyflow_storage_ok: 1 }] }; } })
+  });
+  assert.equal(await store.checkConnection(), true);
+  assert.equal(statements[0], 'USE test');
+  assert.equal(statements[statements.length - 1], 'SELECT 1 AS replyflow_storage_ok');
 });
 
 test('automation reads are scoped to the connected Instagram account', async () => {

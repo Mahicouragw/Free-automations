@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 
 process.env.VERCEL = '1';
+process.env.VERCEL_ENV = 'production';
 process.env.DEMO_MODE = 'true';
 delete process.env.META_APP_ID;
 delete process.env.META_APP_SECRET;
@@ -37,4 +38,10 @@ test('Vercel catch-all routes OAuth login endpoints instead of treating them as 
   const response = await fetch(`${base}/session/login`, { method: 'POST' });
   assert.equal(response.status, 410);
   assert.match((await response.json()).error, /Connect Instagram/);
+});
+
+test('database diagnostic endpoint is disabled outside Preview deployments', async () => {
+  const response = await fetch(`${base}/storage/check`);
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).ok, false);
 });
