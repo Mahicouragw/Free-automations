@@ -64,6 +64,23 @@ test('storage check prepares tables in test and performs a harmless query', asyn
   assert.equal(statements[statements.length - 1], 'SELECT 1 AS replyflow_storage_ok');
 });
 
+test('Production storage verification is read-only and confirms all expected tables exist', async () => {
+  const statements = [];
+  const store = createStore({
+    databaseUrl,
+    connectImpl: () => ({ execute: async (sql) => { statements.push(sql); return { rows: [] }; } })
+  });
+
+  assert.equal(await store.verifyExistingSchema(), true);
+  assert.deepEqual(statements, [
+    'SELECT 1 AS replyflow_storage_ok',
+    'SELECT 1 FROM replyflow_automations LIMIT 0',
+    'SELECT 1 FROM replyflow_activity LIMIT 0',
+    'SELECT 1 FROM replyflow_webhook_events LIMIT 0'
+  ]);
+  assert.equal(statements.some((sql) => /^CREATE TABLE/i.test(sql)), false);
+});
+
 test('automation reads are scoped to the connected Instagram account', async () => {
   const { store, calls } = fakeStore([{ rows: [{ id: 'rule-1', rule_json: '{"reelId":"reel-7","keywords":["LINK"]}', updated_at: '2026-12-11 12:00:00.000' }] }]);
   const rules = await store.listAutomations('1789001');

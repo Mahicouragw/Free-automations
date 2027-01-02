@@ -8,6 +8,9 @@
     },
     "api/storage/check.js": {
       "maxDuration": 30
+    },
+    "api/storage/production-check.js": {
+      "maxDuration": 30
     }
   }
 }

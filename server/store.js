@@ -111,6 +111,18 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
       catch (error) { throw safeDatabaseFailure(error, 'verify the TiDB connection'); }
       return true;
     },
+    async verifyExistingSchema() {
+      const conn = getConnection();
+      try {
+        await conn.execute('SELECT 1 AS replyflow_storage_ok');
+        for (const table of ['replyflow_automations', 'replyflow_activity', 'replyflow_webhook_events']) {
+          await conn.execute(`SELECT 1 FROM ${table} LIMIT 0`);
+        }
+      } catch (error) {
+        throw safeDatabaseFailure(error, 'verify the TiDB connection and existing ReplyFlow tables');
+      }
+      return true;
+    },
     async listAutomations(accountId) {
       const result = await query('SELECT id, rule_json, updated_at FROM replyflow_automations WHERE account_id = ? ORDER BY updated_at DESC LIMIT 200', [String(accountId)]);
       return rowsOf(result).map((row) => ({ ...(parseJson(row.rule_json) || {}), id: row.id, updatedAt: row.updated_at }));
@@ -161,6 +173,7 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
 
 const defaultStore = createStore();
 export const checkStoreConnection = (...args) => defaultStore.checkConnection(...args);
+export const verifyExistingStoreSchema = (...args) => defaultStore.verifyExistingSchema(...args);
 export const listAutomations = (...args) => defaultStore.listAutomations(...args);
 export const saveAutomation = (...args) => defaultStore.saveAutomation(...args);
 export const updateAutomation = (...args) => defaultStore.updateAutomation(...args);
