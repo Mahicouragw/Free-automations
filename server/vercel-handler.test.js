@@ -14,6 +14,7 @@ delete process.env.META_OAUTH_REDIRECT_URI;
 delete process.env.META_ACCESS_TOKEN;
 delete process.env.IG_ACCESS_TOKEN;
 const { default: handler } = await import('../api/[...all].js');
+const { default: storageCheckHandler } = await import('../api/storage/check.js');
 
 let server;
 let base;
@@ -44,4 +45,14 @@ test('database diagnostic endpoint is disabled outside Preview deployments', asy
   const response = await fetch(`${base}/storage/check`);
   assert.equal(response.status, 404);
   assert.equal((await response.json()).ok, false);
+
+  let statusCode;
+  let result;
+  const fakeRes = {
+    status(code) { statusCode = code; return this; },
+    json(body) { result = body; return this; }
+  };
+  await storageCheckHandler({ method: 'GET' }, fakeRes);
+  assert.equal(statusCode, 404);
+  assert.equal(result.ok, false);
 });
