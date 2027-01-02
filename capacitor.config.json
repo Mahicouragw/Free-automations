@@ -1,0 +1,10 @@
+{
+  "appId": "com.replyflow.mobile",
+  "appName": "ReplyFlow",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}
