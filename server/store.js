@@ -159,13 +159,27 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
       await query('DELETE FROM replyflow_activity WHERE account_id = ?', [String(accountId)]);
     },
     async claimWebhookEvent(accountId, eventId, payload) {
+      const account = String(accountId);
+      const event = String(eventId);
       const result = await query(
-        'INSERT IGNORE INTO replyflow_webhook_events (account_id, event_id, payload_json, status, received_at) VALUES (?, ?, ?, \'received\', CURRENT_TIMESTAMP(3))',
-        [String(accountId), String(eventId), JSON.stringify(payload)]
+        'INSERT IGNORE INTO replyflow_webhook_events (account_id, event_id, payload_json, status, received_at) VALUES (?, ?, ?, \'processing\', CURRENT_TIMESTAMP(3))',
+        [account, event, JSON.stringify(payload)]
       );
-      return Number(result?.rowsAffected || 0) === 1;
+      if (Number(result?.rowsAffected || 0) === 1) return true;
+
+      // Reclaim a failed event or a processing lease left behind by a crashed function.
+      const reclaimed = await query(
+        `UPDATE replyflow_webhook_events
+         SET status = 'processing', error_text = NULL, received_at = CURRENT_TIMESTAMP(3), processed_at = NULL
+         WHERE account_id = ? AND event_id = ?
+           AND (status IN ('failed', 'received') OR (status = 'processing' AND received_at < DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL 5 MINUTE)))`,
+        [account, event]
+      );
+      return Number(reclaimed?.rowsAffected || 0) === 1;
     },
     async updateWebhookEvent(accountId, eventId, status, error = null) {
+      const allowedStatuses = new Set(['received', 'processing', 'matched', 'ignored', 'failed', 'processed']);
+      if (!allowedStatuses.has(status)) throw new StoreError('Invalid webhook event status.', 400, 'INVALID_WEBHOOK_STATUS');
       await query('UPDATE replyflow_webhook_events SET status = ?, error_text = ?, processed_at = CURRENT_TIMESTAMP(3) WHERE account_id = ? AND event_id = ?', [status, error, String(accountId), String(eventId)]);
     }
   };

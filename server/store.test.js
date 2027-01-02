@@ -131,15 +131,30 @@ test('delete and activity APIs always scope writes by account', async () => {
   assert.match(calls[3].sql, /WHERE account_id = \?/);
 });
 
-test('webhook event claims rely on the unique account/event key for deduplication', async () => {
-  const { store, calls } = fakeStore([{ rowsAffected: 1 }, { rowsAffected: 0 }, { rowsAffected: 1 }]);
+test('webhook event claims deduplicate by account/event and only reclaim failed claims', async () => {
+  const { store, calls } = fakeStore([
+    { rowsAffected: 1 },
+    { rowsAffected: 0 },
+    { rowsAffected: 0 },
+    { rowsAffected: 1 }
+  ]);
   const event = { comment_id: 'comment-8' };
   assert.equal(await store.claimWebhookEvent('1789001', 'comment-8', event), true);
   assert.equal(await store.claimWebhookEvent('1789001', 'comment-8', event), false);
   await store.updateWebhookEvent('1789001', 'comment-8', 'processed');
   assert.match(calls[0].sql, /INSERT IGNORE/);
+  assert.match(calls[0].sql, /'processing'/);
   assert.deepEqual(calls[0].args.slice(0, 2), ['1789001', 'comment-8']);
-  assert.deepEqual(calls[2].args, ['processed', null, '1789001', 'comment-8']);
+  assert.match(calls[2].sql, /status IN \('failed', 'received'\)/);
+  assert.deepEqual(calls[2].args, ['1789001', 'comment-8']);
+  assert.deepEqual(calls[3].args, ['processed', null, '1789001', 'comment-8']);
+});
+
+test('failed webhook event claims can be safely retried', async () => {
+  const { store, calls } = fakeStore([{ rowsAffected: 0 }, { rowsAffected: 1 }]);
+  assert.equal(await store.claimWebhookEvent('1789001', 'comment-9', { text: 'GUIDE' }), true);
+  assert.match(calls[1].sql, /SET status = 'processing'/);
+  assert.match(calls[1].sql, /status IN \('failed', 'received'\)/);
 });
 
 test('driver failures are sanitized before returning to the app', async () => {
