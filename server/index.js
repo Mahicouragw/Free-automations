@@ -10,9 +10,10 @@ import {
   readSession, setOAuthStateCookie, setSessionCookie
 } from './session.js';
 import {
-  checkStoreConnection, clearActivity, deleteAutomation, hasStoreConfig, listActivity, listAutomations,
-  saveAutomation, updateAutomation
+  checkStoreConnection, claimWebhookEvent, clearActivity, deleteAutomation, hasStoreConfig, listActivity, listAutomations,
+  appendActivity, saveAutomation, updateAutomation, updateWebhookEvent
 } from './store.js';
+import { createInstagramWebhookHandlers } from './webhooks.js';
 
 const app = express();
 const port = Number(process.env.PORT || 3001);
@@ -145,8 +146,8 @@ const demoReels = [
   { id: 'reel-04', caption: 'Your Sunday reset checklist, saved in one place 📝', views: '9.4k', comments: 37, thumbnail: 'https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=600&q=85', date: '2 weeks ago' }
 ];
 
-// Live comment sending is intentionally fail-closed until durable rule storage,
-// webhook deduplication, and Meta delivery policy checks are implemented.
+// Live comment sending remains fail-closed until Meta delivery policy checks,
+// real delivery, and end-to-end verification are implemented.
 const LIVE_AUTOMATION_AVAILABLE = false;
 let demoMode = true;
 const demo = () => !LIVE_AUTOMATION_AVAILABLE || demoMode;
@@ -275,23 +276,17 @@ app.post('/api/simulate', (req, res) => {
   res.json({ result, demo: true });
 });
 
-app.get('/api/webhooks/instagram', (req, res) => {
-  const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
-  const challenge = req.query['hub.challenge'];
-  if (mode === 'subscribe' && token && token === process.env.META_WEBHOOK_VERIFY_TOKEN) return res.status(200).send(challenge);
-  return res.sendStatus(403);
+const instagramWebhookHandlers = createInstagramWebhookHandlers({
+  storage: {
+    hasConfig: hasStoreConfig,
+    claimWebhookEvent,
+    listAutomations,
+    updateWebhookEvent,
+    appendActivity
+  }
 });
-app.post('/api/webhooks/instagram', (req, res) => {
-  const signature = req.get('x-hub-signature-256');
-  if (process.env.META_APP_SECRET && signature) {
-    const expected = `sha256=${crypto.createHmac('sha256', process.env.META_APP_SECRET).update(req.rawBody).digest('hex')}`;
-    const a = Buffer.from(signature); const b = Buffer.from(expected);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
-  } else if (!demo()) return res.sendStatus(401);
-  logEvent({ type: 'webhook_received', payload: req.body, status: 'received' });
-  res.sendStatus(200);
-});
+app.get('/api/webhooks/instagram', (req, res) => instagramWebhookHandlers.get(req, res));
+app.post('/api/webhooks/instagram', (req, res) => instagramWebhookHandlers.post(req, res));
 
 if (process.env.NODE_ENV === 'production') {
   const dist = path.resolve(__dirname, '../dist');
