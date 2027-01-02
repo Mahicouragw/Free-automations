@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, hasStoreConfig, StoreError } from './store.js';
 
-const databaseUrl = 'mysql://unit-test:unit-test@localhost:4000/replyflow';
+const databaseUrl = 'mysql://unit-test:unit-test@localhost:4000/test';
 function fakeStore(results = []) {
   const calls = [];
   const store = createStore({
@@ -24,6 +24,22 @@ test('TiDB storage requires only a server-side connection URL', () => {
   return assert.rejects(store.listAutomations('1789001'), (error) => error instanceof StoreError && /TIDB_DATABASE_URL/.test(error.message));
 });
 
+test('TiDB connection URL is forced to the existing test database without changing credentials', async () => {
+  const sourceUrl = 'mysql://unit-test:unit-test@localhost:4000/wrong?ssl=true';
+  let passedUrl;
+  const store = createStore({
+    databaseUrl: sourceUrl,
+    autoCreateSchema: false,
+    connectImpl: ({ url }) => { passedUrl = url; return { execute: async () => ({ rows: [] }) }; }
+  });
+  await store.listAutomations('1789001');
+  const parsed = new URL(passedUrl);
+  assert.equal(parsed.pathname, '/test');
+  assert.equal(parsed.username, 'unit-test');
+  assert.equal(parsed.password, 'unit-test');
+  assert.equal(parsed.searchParams.get('ssl'), 'true');
+});
+
 test('ReplyFlow creates its three prefixed tables automatically on first database use', async () => {
   const statements = [];
   const store = createStore({
@@ -32,19 +48,19 @@ test('ReplyFlow creates its three prefixed tables automatically on first databas
   });
   await store.listAutomations('1789001');
   await store.listActivity('1789001');
-  assert.equal(statements[0], 'USE test');
+  assert.match(statements[0], /^CREATE TABLE IF NOT EXISTS replyflow_automations/);
   assert.equal(statements.filter((sql) => sql.startsWith('CREATE TABLE IF NOT EXISTS')).length, 3);
   assert.equal(statements.filter((sql) => sql.startsWith('SELECT')).length, 2);
 });
 
-test('storage check selects the existing test database, prepares tables, and performs a harmless query', async () => {
+test('storage check prepares tables in test and performs a harmless query', async () => {
   const statements = [];
   const store = createStore({
     databaseUrl,
     connectImpl: () => ({ execute: async (sql) => { statements.push(sql); return { rows: [{ replyflow_storage_ok: 1 }] }; } })
   });
   assert.equal(await store.checkConnection(), true);
-  assert.equal(statements[0], 'USE test');
+  assert.match(statements[0], /^CREATE TABLE IF NOT EXISTS replyflow_automations/);
   assert.equal(statements[statements.length - 1], 'SELECT 1 AS replyflow_storage_ok');
 });
 

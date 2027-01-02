@@ -17,6 +17,27 @@ const parseJson = (value) => {
   try { return JSON.parse(value); } catch { return null; }
 };
 
+const forReplyFlowDatabase = (rawUrl) => {
+  try {
+    const url = new URL(String(rawUrl));
+    if (url.protocol !== 'mysql:') throw new Error('unsupported protocol');
+    url.pathname = '/test';
+    return url.toString();
+  } catch {
+    throw new StoreError('TIDB_DATABASE_URL must be the full MySQL-format connection string copied from TiDB Connect.');
+  }
+};
+
+const safeDatabaseFailure = (error, action = 'complete the database request') => {
+  const message = String(error?.message || error || '');
+  if (/unknown database/i.test(message)) return new StoreError('TiDB could not find the existing `test` database on this instance. Check that the connection string belongs to your ReplyFlow Starter instance.');
+  if (/no database selected|database not selected/i.test(message)) return new StoreError('TiDB did not select a database. ReplyFlow targets the existing `test` database automatically; check that this is a full TiDB MySQL connection string.');
+  if (/access denied|permission|privilege/i.test(message)) return new StoreError('TiDB refused access or table creation. Check the TiDB credentials and table permissions for the `test` database.');
+  if (/ssl|tls|certificate/i.test(message)) return new StoreError('The secure connection to TiDB failed. Re-copy the full connection string from TiDB Connect.');
+  if (/timeout|timed out|ENOTFOUND|ECONN|fetch failed/i.test(message)) return new StoreError('ReplyFlow could not reach the TiDB endpoint. Check the Public Endpoint connection string and network access.');
+  return new StoreError(`ReplyFlow could not ${action}. Check the TiDB connection string and permissions for the 'test' database.`);
+};
+
 const schemaStatements = [
   `CREATE TABLE IF NOT EXISTS replyflow_automations (
     account_id VARCHAR(64) NOT NULL,
@@ -53,20 +74,23 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
   let connection;
   let schemaReady;
   const getConnection = () => {
-    const url = resolveUrl();
-    if (!url) throw new StoreError('ReplyFlow durable storage is not configured. Add TIDB_DATABASE_URL as a server-only Vercel variable.');
-    if (!connection) connection = connectImpl({ url, fullResult: true });
+    const rawUrl = resolveUrl();
+    if (!rawUrl) throw new StoreError('ReplyFlow durable storage is not configured. Add TIDB_DATABASE_URL as a server-only Vercel variable.');
+    if (!connection) {
+      const url = forReplyFlowDatabase(rawUrl);
+      try { connection = connectImpl({ url, fullResult: true }); }
+      catch (error) { throw safeDatabaseFailure(error, 'open the TiDB connection'); }
+    }
     return connection;
   };
   const ensureSchema = async (conn) => {
     if (!autoCreateSchema) return;
     if (!schemaReady) {
       schemaReady = (async () => {
-        await conn.execute('USE test');
         for (const statement of schemaStatements) await conn.execute(statement);
-      })().catch(() => {
+      })().catch((error) => {
         schemaReady = null;
-        throw new StoreError('ReplyFlow could not prepare its tables. Check that TIDB_DATABASE_URL targets an existing database where this user can create tables.');
+        throw safeDatabaseFailure(error, 'prepare ReplyFlow tables in the existing test database');
       });
     }
     await schemaReady;
@@ -75,7 +99,7 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
     const conn = getConnection();
     await ensureSchema(conn);
     try { return await conn.execute(sql, args); }
-    catch { throw new StoreError('ReplyFlow could not complete a database request. Check its server-side database configuration and quota.'); }
+    catch (error) { throw safeDatabaseFailure(error); }
   };
   const rowsOf = (result) => Array.isArray(result?.rows) ? result.rows : [];
 
@@ -84,7 +108,7 @@ export function createStore({ databaseUrl = () => process.env.TIDB_DATABASE_URL,
       const conn = getConnection();
       await ensureSchema(conn);
       try { await conn.execute('SELECT 1 AS replyflow_storage_ok'); }
-      catch { throw new StoreError('ReplyFlow reached TiDB but could not verify the connection. Check the database endpoint and Starter quota.'); }
+      catch (error) { throw safeDatabaseFailure(error, 'verify the TiDB connection'); }
       return true;
     },
     async listAutomations(accountId) {
